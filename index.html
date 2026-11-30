@@ -930,6 +930,17 @@ html.standalone .screen{bottom:auto;height:100vh}
 .hmLegend i{width:12px;height:12px;cursor:default}
 .hmInfo{font-size:14px;margin:12px 0 2px;min-height:20px}
 @media (min-width:700px){#heatBody{--hc:13px}}
+
+/* ---- v7.5: heatmap fits the screen; days tint yellow once something is done ---- */
+#hmArea{width:100%}
+.hmWrap .hmGrid{width:auto}
+.hmV{display:flex;gap:14px;justify-content:center}
+.hmBlock{display:grid;grid-template-columns:30px repeat(7,var(--hc));grid-auto-rows:var(--hc);gap:3px;align-items:center}
+.hmBlock b{font-size:10px;font-weight:700;color:var(--muted);text-align:center;line-height:1}
+.hmBlock .hmM{font-size:10px;color:var(--muted);line-height:1;white-space:nowrap}
+.day.some{background:color-mix(in srgb,var(--amber) 22%,var(--surface)) !important;border-color:color-mix(in srgb,var(--amber) 55%,transparent) !important}
+:root .day .boxes i.on,:root .goal i.on{background:var(--amber) !important;outline:0 !important}
+:root .day.full .boxes i.on{background:#17110a !important}
 </style>
 </head>
 <body>
@@ -3528,8 +3539,8 @@ function renderHome(b) {
   const wk = el('div', 'week'), mon = t - (dateOf(t).getUTCDay() + 6) % 7;
   for (let k = 0; k < 7; k++) {
     const d = mon + k, r = S.prog.days[d] || {}, fut = d > t;
-    const full = CAL_KEYS.every(([key]) => r[key]);
-    const btn = el('button', 'day' + (d === t ? ' today' : '') + (d === selDay ? ' sel' : '') + (fut ? ' future' : '') + (r.open ? ' open' : '') + (full ? ' full' : ''),
+    const full = CAL_KEYS.every(([key]) => r[key]), some = !full && CAL_KEYS.some(([key]) => r[key]);
+    const btn = el('button', 'day' + (d === t ? ' today' : '') + (d === selDay ? ' sel' : '') + (fut ? ' future' : '') + (r.open ? ' open' : '') + (full ? ' full' : some ? ' some' : ''),
       `<span class="dn">${DOW[k]}</span><span class="dd">${dateOf(d).getUTCDate()}</span><span class="boxes">${CAL_KEYS.map(([key, name]) => `<i class="${r[key] ? 'on' : ''}" title="${name}"></i>`).join('')}</span>`);
     if (fut) btn.disabled = true;
     wk.appendChild(btn);
@@ -4146,23 +4157,13 @@ function renderHeat() {
   const inRange = active.filter(d => d >= start).length, acts = active.filter(d => d >= start).reduce((n, d) => n + dayScore(D[d]), 0);
   let h = `<div class="hmStats"><div><b>${inRange}</b><small>active days</small></div><div><b>${cur}</b><small>current run</small></div><div><b>${best}</b><small>longest run</small></div><div><b>${acts}</b><small>things done</small></div></div>`;
   h += `<div class="hmRange"><button data-w="13" class="${weeks === 13 ? 'on' : ''}">3 months</button><button data-w="26" class="${weeks === 26 ? 'on' : ''}">6 months</button><button data-w="53" class="${weeks === 53 ? 'on' : ''}">Year</button></div>`;
-  // grid: columns = weeks, rows = Mon..Sun
-  let months = '', cells = '', lastM = -1;
-  for (let w = 0; w < weeks; w++) {
-    const d0 = start + w * 7, m = dateOf(d0).getUTCMonth();
-    if (m !== lastM && dateOf(d0).getUTCDate() <= 7 || w === 0) { months += `<span style="grid-column:${w + 1}">${w === 0 && dateOf(d0).getUTCDate() > 7 ? '' : MONTHS[m]}</span>`; lastM = m; }
-    for (let k = 0; k < 7; k++) {
-      const d = d0 + k, fut = d > t, r = D[d];
-      cells += `<i class="l${fut ? 'x' : dayLevel(r)}${d === t ? ' now' : ''}" data-d="${d}" style="grid-column:${w + 1};grid-row:${k + 1}"></i>`;
-    }
-  }
-  h += `<div class="hmWrap"><div class="hmDays"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div><div class="hmScroll"><div class="hmMonths" style="grid-template-columns:repeat(${weeks},var(--hc))">${months}</div><div class="hmGrid" style="grid-template-columns:repeat(${weeks},var(--hc))">${cells}</div></div></div>`;
+  h += '<div id="hmArea"></div>';
   h += `<div class="hmLegend"><span>Less</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>More</span></div>`;
   h += `<p class="hmInfo" id="hmInfo">Tap a day to see what you did.</p>`;
   box.innerHTML = h;
-  const sc = box.querySelector('.hmScroll'); sc.scrollLeft = sc.scrollWidth;
+  hmDraw(start, weeks);
   box.querySelectorAll('.hmRange button').forEach(x => x.onclick = () => { hmRange = +x.dataset.w; store.set('hmRange', hmRange); renderHeat(); });
-  box.querySelectorAll('.hmGrid i').forEach(x => x.onclick = () => {
+  box.querySelectorAll('.hmGrid i[data-d]').forEach(x => x.onclick = () => {
     box.querySelectorAll('.hmGrid i.sel').forEach(y => y.classList.remove('sel')); x.classList.add('sel');
     const d = +x.dataset.d, r = D[d], dt = dateOf(d);
     const label = `${WDAY[(dt.getUTCDay() + 6) % 7]} ${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]} ${dt.getUTCFullYear()}`;
@@ -4170,7 +4171,48 @@ function renderHeat() {
     $('#hmInfo').innerHTML = `<b>${label}</b> · ${d > t ? 'still to come' : !r || !r.open ? 'no training' : parts.length ? parts.join(' · ') : 'app opened'}`;
   });
 }
-function openHeat() { renderHeat(); $('#heatSheet').classList.add('open'); }
+
+// lay the grid out so that everything fits on screen: across (GitHub style) when the cells stay big enough,
+// otherwise down the screen in 1-3 side-by-side blocks of weeks (Mon..Sun across)
+function hmDraw(start, weeks) {
+  const area = $('#hmArea'), t = today(), D = S.prog.days, GAP = 3;
+  const W = area.clientWidth, H = Math.max(220, window.innerHeight - area.getBoundingClientRect().top - 110);
+  const cell = (d) => { const fut = d > t; return `<i class="l${fut ? 'x' : dayLevel(D[d])}${d === t ? ' now' : ''}"${fut ? '' : ` data-d="${d}"`}></i>`; };
+  const across = Math.min(18, Math.floor((W - 32) / weeks - GAP));
+  if (across >= 11) {
+    let months = '', grid = '', lastM = -1;
+    for (let w = 0; w < weeks; w++) {
+      const d0 = start + w * 7, m = dateOf(d0).getUTCMonth();
+      if (m !== lastM) { months += `<span style="grid-column:${w + 1}">${w === 0 && dateOf(d0).getUTCDate() > 7 ? '' : MONTHS[m]}</span>`; lastM = m; }
+      for (let k = 0; k < 7; k++) grid += cell(d0 + k).replace('<i ', `<i style="grid-column:${w + 1};grid-row:${k + 1}" `);
+    }
+    area.innerHTML = `<div class="hmWrap" style="--hc:${across}px"><div class="hmDays"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div><div><div class="hmMonths" style="grid-template-columns:repeat(${weeks},var(--hc))">${months}</div><div class="hmGrid" style="grid-template-columns:repeat(${weeks},var(--hc))">${grid}</div></div></div>`;
+    return;
+  }
+  // vertical: pick the number of blocks that gives the biggest cells
+  const LBL = 30, BG = 14; let best = { k: 1, c: 0 };
+  for (let k = 1; k <= 3; k++) {
+    const rows = Math.ceil(weeks / k);
+    const cw = (W - k * LBL - (k - 1) * BG) / (7 * k) - GAP, ch = (H - 18) / rows - GAP;
+    const c = Math.floor(Math.min(cw, ch, 26));
+    if (c > best.c) best = { k, c };
+  }
+  const rows = Math.ceil(weeks / best.k);
+  let html = `<div class="hmV" style="--hc:${best.c}px">`;
+  for (let bk = 0; bk < best.k; bk++) {
+    let g = `<span></span>${'MTWTFSS'.split('').map(x => `<b>${x}</b>`).join('')}`, lastM = -1;
+    for (let r = 0; r < rows; r++) {
+      const w = bk * rows + r; if (w >= weeks) break;
+      const d0 = start + w * 7, m = dateOf(d0 + 6).getUTCMonth();
+      g += `<span class="hmM">${m !== lastM ? MONTHS[m] : ''}</span>`; lastM = m;
+      for (let k = 0; k < 7; k++) g += cell(d0 + k);
+    }
+    html += `<div class="hmGrid hmBlock">${g}</div>`;
+  }
+  area.innerHTML = html + '</div>';
+}
+function openHeat() { $('#heatSheet').classList.add('open'); requestAnimationFrame(renderHeat); }
+
 function closeHeat() { $('#heatSheet').classList.remove('open'); }
 
 function renderStudyTab(b) {
@@ -4408,6 +4450,7 @@ document.addEventListener('keydown', e => {
   }
 });
 let lastW = window.innerWidth, lastH = window.innerHeight;
+window.addEventListener('resize', () => { if ($('#heatSheet').classList.contains('open')) renderHeat(); });
 window.addEventListener('resize', () => {
   if (Math.abs(window.innerWidth - lastW) < 2 && Math.abs(window.innerHeight - lastH) < 40) return; // ignore tiny height jitter
   lastW = window.innerWidth; lastH = window.innerHeight;
